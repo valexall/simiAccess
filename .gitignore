@@ -1,15 +1,54 @@
-# Entornos virtuales
-env/
+# Python y herramientas
+/env/
 venv/
 .venv/
-
-# Archivos temporales de Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.uv-cache/
+.coverage*
+htmlcov/
+.ipynb_checkpoints/
 
-# Variables de entorno y credenciales
+# Compilaciones y cachés de la web
+node_modules/
+dist/
+build/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.vercel/
+.railway/
+*.log
+
+# Secretos y configuración local
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service-account*.json
+.idea/
+.DS_Store
+Thumbs.db
 
-# Jupyter Notebook
-.ipynb_checkpoints/
+# Documentos privados, audios y pesos descargados
+uploads/
+outputs/
+modelos/
+.model-cache/
+.cache/
+tramite_*.wav
+simiaccess-*.wav
+pytorch_model*.bin
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx

@@ -1,0 +1,8 @@
+# Extracción de documentos y API.
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+pillow>=11,<14
+pypdf>=6,<8
+pypdfium2>=4.30,<6
+python-docx>=1.2,<2
+python-dotenv>=1,<2
