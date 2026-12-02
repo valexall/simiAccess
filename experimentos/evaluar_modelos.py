@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from time import perf_counter
 
-from backend.simiaccess.motor import BASE_TRADUCCION, Motor
+from backend.simiaccess.motor import BASE_TRADUCCION, EntradaNoProcesable, InferenciaIncompleta, Motor, TiempoInferenciaAgotado
 
 FRASES = (
     "Inscríbete antes del 12/12/2026.",
@@ -52,7 +52,7 @@ def main():
         resultado = {"es": frase}
         try:
             resultado["quy"] = motor.traducir(frase)
-        except ValueError as error:
+        except (EntradaNoProcesable, InferenciaIncompleta, TiempoInferenciaAgotado) as error:
             resultado["error"] = str(error)
         resultado["segundos"] = round(perf_counter() - inicio, 3)
         resultados.append(resultado)

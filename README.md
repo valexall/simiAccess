@@ -15,7 +15,7 @@ experimentos/        Comparativas locales y prototipos de modelos
 docs/                Guion de la demo
 ```
 
-La web envía el archivo directamente a Railway. La API extrae bloques de texto y los devuelve para revisión. Con consentimiento, envía el texto revisado al proveedor de IA y verifica las citas de la explicación. La traducción y la voz se generan en el backend. El navegador conserva los resultados en la sesión y puede reintentar una etapa por separado.
+La web envía el archivo directamente a Railway. La API extrae bloques de texto y los devuelve para revisión. Con consentimiento, envía los fragmentos revisados al proveedor de IA. El modelo indica qué fragmento respalda cada sección y la API adjunta la cita literal. La traducción y la voz se generan en el backend. El navegador conserva los resultados en la sesión y puede reintentar una etapa por separado.
 
 | Ruta | Entrada | Respuesta |
 | --- | --- | --- |

@@ -111,16 +111,15 @@ h2 { line-height: 1.18; font-size: 1.31rem; letter-spacing: -.036em; }
 .error svg { margin-top: .1rem; }
 .revision > p.aviso { color: #654509; background: #fff5d9; }
 .explicacion { display: grid; gap: .77rem; }
-.idea { background: #f4f8f4; border: 1px solid #e7eee7; padding: .9rem; border-radius: 13px; overflow-wrap: anywhere; }
-.idea h3 { color: #345d4c; font-size: .8rem; font-weight: 780; letter-spacing: .035em; text-transform: uppercase; }
-.quechua { margin-top: .44rem; font-size: 1.11rem; font-weight: 630; line-height: 1.52; white-space: pre-wrap; }
-.idea details { margin-top: .45rem; color: var(--texto-secundario); font-size: .88rem; line-height: 1.5; }
-.idea summary { display: flex; gap: .3rem; align-items: center; width: fit-content; cursor: pointer; color: var(--verde); }
-.idea summary::-webkit-details-marker { display: none; }
-.idea details[open] summary svg { transform: rotate(180deg); }
-.idea details > p { margin-top: .5rem; }
-.idea blockquote { border-left: 2px solid #a7c4af; padding-left: .7rem; margin: .55rem 0 0; }
-.idea cite { display: block; margin-top: .28rem; font-size: .78rem; font-style: normal; font-weight: 720; }
+.lectura { display: grid; gap: .75rem; font-size: 1.11rem; font-weight: 520; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fuentes { border-top: 1px solid var(--linea); margin-top: .25rem; padding-top: .8rem; color: var(--texto-secundario); font-size: .93rem; line-height: 1.55; }
+.fuentes summary { display: flex; gap: .4rem; align-items: center; width: fit-content; cursor: pointer; color: var(--verde); font-weight: 670; }
+.fuentes summary::-webkit-details-marker { display: none; }
+.fuentes[open] summary svg { transform: rotate(180deg); }
+.referencias { display: grid; gap: .9rem; padding-top: .7rem; overflow-wrap: anywhere; }
+.referencias p { color: #15352c; white-space: pre-wrap; }
+.referencias blockquote { border-left: 2px solid #a7c4af; padding-left: .7rem; margin: .3rem 0 0; white-space: pre-wrap; }
+.referencias cite { display: block; margin-top: .28rem; font-size: .78rem; font-style: normal; font-weight: 720; }
 .audio, .progreso { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .audio audio { width: 100%; }
 .progreso, .nota { color: var(--texto-secundario); font-size: .86rem; line-height: 1.45; }

@@ -10,6 +10,7 @@ TextoSeccion = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 TextoQuechua = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=640)]
 IdBloque = Annotated[str, StringConstraints(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")]
 MAX_SECCIONES = 6
+MAX_CITA = 320
 
 
 class Solicitud(BaseModel):
@@ -38,7 +39,7 @@ class SolicitudExplicacion(Solicitud):
 
 class Fuente(Solicitud):
     bloque_id: IdBloque
-    cita: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=320)]
+    cita: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CITA)]
 
 
 class Seccion(Solicitud):

@@ -26,7 +26,7 @@ from .documentos import (
     OCRNoDisponible,
     UnsupportedDocumentError,
 )
-from .motor import Motor
+from .motor import EntradaNoProcesable, InferenciaIncompleta, Motor, TiempoInferenciaAgotado
 from .normalizador import NormalizadorNoConfigurado
 from .simplificador import ErrorSimplificacion, Simplificador, SimplificadorNoConfigurado
 
@@ -169,12 +169,15 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
             resultado = "archivo_invalido"
             estado = 413 if isinstance(error, DocumentTooLargeError) else 415
             raise ErrorAPI(estado, str(error), resultado) from error
-        except (DocumentError, ValueError) as error:
+        except (DocumentError, EntradaNoProcesable) as error:
             resultado = "contenido_invalido"
-            mensaje = str(error) if isinstance(error, DocumentError) else (
-                "No se pudo procesar el texto completo. Prueba con una selección más corta."
-            )
-            raise ErrorAPI(422, mensaje, resultado) from error
+            raise ErrorAPI(422, str(error), resultado) from error
+        except TiempoInferenciaAgotado as error:
+            resultado = "tiempo_inferencia"
+            raise ErrorAPI(504, str(error), resultado) from error
+        except InferenciaIncompleta as error:
+            resultado = "inferencia_incompleta"
+            raise ErrorAPI(502, str(error), resultado) from error
         except (OCRNoDisponible, SimplificadorNoConfigurado, NormalizadorNoConfigurado) as error:
             resultado = "servicio_no_disponible"
             raise ErrorAPI(503, str(error), resultado) from error
@@ -227,7 +230,10 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
         async with etapa(request, "traducir"):
             datos = await leer_json(request, SolicitudTraduccion)
             secciones = await run_in_threadpool(motor.traducir_secciones, datos.secciones)
-            SolicitudAudio(secciones=secciones)
+            try:
+                SolicitudAudio(secciones=secciones)
+            except ValidationError as error:
+                raise InferenciaIncompleta("El modelo devolvió una traducción fuera de los límites esperados.") from error
             return JSONResponse({"secciones": secciones}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/audio")

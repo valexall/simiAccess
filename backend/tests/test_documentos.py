@@ -1,5 +1,6 @@
 from io import BytesIO
 import shutil
+import subprocess
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -14,6 +15,7 @@ from backend.simiaccess.documentos import (
     DocumentError,
     DocumentTooLargeError,
     ExtractorDocumentos,
+    OCRNoDisponible,
     UnsupportedDocumentError,
 )
 
@@ -77,6 +79,21 @@ class DocumentosTests(unittest.TestCase):
         for formato, tipo in (("PNG", "image/png"), ("JPEG", "image/jpeg")):
             with self.subTest(formato=formato), patch.object(self.extractor, "_ocr", return_value="Texto"):
                 self.assertEqual(self.extractor.extraer(imagen_con_texto(formato), tipo)["bloques"][0]["id"], "imagen")
+
+    def test_informa_cuando_falta_tesseract(self):
+        with patch("backend.simiaccess.documentos.subprocess.run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(OCRNoDisponible, "Tesseract no está instalado"):
+                self.extractor.extraer(imagen_con_texto("PNG"), "image/png")
+
+    def test_informa_cuando_falta_el_idioma_espanol(self):
+        fallo_ocr = subprocess.CalledProcessError(1, "tesseract")
+        idiomas = subprocess.CompletedProcess("tesseract --list-langs", 0, stdout=b"eng\nosd\n")
+        with (
+            patch("backend.simiaccess.documentos.shutil.which", return_value=self.extractor.tesseract),
+            patch("backend.simiaccess.documentos.subprocess.run", side_effect=[fallo_ocr, idiomas]),
+        ):
+            with self.assertRaisesRegex(OCRNoDisponible, "español"):
+                self.extractor.extraer(imagen_con_texto("PNG"), "image/png")
 
     def test_docx_lee_parrafos_y_tablas_en_orden(self):
         documento = Document()

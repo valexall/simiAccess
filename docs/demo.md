@@ -4,7 +4,7 @@
 
 1. **Problema.** Una convocatoria o un trámite puede contener fechas, requisitos y pasos difíciles de entender para quien prefiere el quechua chanka.
 2. **Carga y revisión.** Pulsa **Probar con un documento de ejemplo**. Muestra cómo revisar el texto y quitar datos personales antes de dar consentimiento.
-3. **Explicación.** Pulsa **Generar explicación**. Muestra el resultado en quechua y abre un fragmento de origen para comprobar de dónde salió el dato.
+3. **Explicación.** Pulsa **Generar explicación**. Muestra cómo el texto en quechua te cuenta qué significa el documento. Abre **Español y fuentes del documento** para comprobar de dónde salió un dato.
 4. **Voz.** Reproduce el WAV y muestra la descarga. Cierra con el objetivo de que la persona entienda la acción que el documento le pide.
 
 ## Antes de grabar

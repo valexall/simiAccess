@@ -6,6 +6,9 @@ const encabezados = {
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "access-control-allow-headers": "content-type",
 };
+const textoRevisado = "Hay un taller de huertos. Lleva tu DNI.";
+const espanol = ["Hay un taller donde puedes aprender a cultivar un huerto.", "Si quieres ir al taller, lleva tu DNI."];
+const quechua = ["Tarpuy yachachikuy kanqa.", "DNIykita apay."];
 
 function wavDePrueba() {
   const audio = Buffer.alloc(44 + 6400);
@@ -34,23 +37,25 @@ test("revisa el documento, recupera la traducción y descarga el audio", async (
     if (path === "/api/extraer") {
       expect(solicitud.postData()).toContain("Convocatoria ficticia");
       return ruta.fulfill({ headers: encabezados, json: {
-        bloques: [{ id: "documento", etiqueta: "Documento", texto: "Hay un taller de huertos. Lleva tu DNI." }], avisos: [],
+        bloques: [{ id: "documento", etiqueta: "Documento", texto: "Taller de huertos. Lleva tu DNI." }], avisos: [],
       } });
     }
     if (path === "/api/explicar") {
       expect(solicitud.postDataJSON()).toEqual({
-        consentimiento: true, bloques: [{ id: "documento", texto: "Hay un taller de huertos." }],
+        consentimiento: true, bloques: [{ id: "documento", texto: textoRevisado }],
       });
-      return ruta.fulfill({ headers: encabezados, json: { secciones: [{
-        tipo: "resumen", texto: "Hay un taller de huertos.", fuente: { bloque_id: "documento", cita: "taller de huertos" },
-      }] } });
+      return ruta.fulfill({ headers: encabezados, json: { secciones: [
+        { tipo: "resumen", texto: espanol[0], fuente: { bloque_id: "documento", cita: "Hay un taller de huertos." } },
+        { tipo: "paso", texto: espanol[1], fuente: { bloque_id: "documento", cita: "Lleva tu DNI." } },
+      ] } });
     }
     if (path === "/api/traducir") {
+      expect(solicitud.postDataJSON()).toEqual({ secciones: espanol });
       if (!traducciones++) return ruta.fulfill({ status: 503, headers: encabezados, json: { error: "Intenta de nuevo." } });
-      return ruta.fulfill({ headers: encabezados, json: { secciones: ["Tarpuy yachachikuy kanqa."] } });
+      return ruta.fulfill({ headers: encabezados, json: { secciones: quechua } });
     }
     if (path === "/api/audio") {
-      expect(solicitud.postDataJSON()).toEqual({ secciones: ["Tarpuy yachachikuy kanqa."] });
+      expect(solicitud.postDataJSON()).toEqual({ secciones: await page.locator(".lectura[lang=quy] > p").allTextContents() });
       return ruta.fulfill({ headers: encabezados, contentType: "audio/wav", body: wavDePrueba() });
     }
     return ruta.abort();
@@ -63,14 +68,19 @@ test("revisa el documento, recupera la traducción y descarga el audio", async (
   const permiso = page.getByRole("checkbox", { name: /Groq/ });
   await expect(generar).toBeDisabled();
   await permiso.check();
-  await page.getByRole("textbox", { name: "Documento" }).fill("Hay un taller de huertos.");
+  await page.getByRole("textbox", { name: "Documento" }).fill(textoRevisado);
   await expect(permiso).not.toBeChecked();
   await permiso.check();
   await generar.click();
   await expect(page.getByRole("alert")).toHaveText("Intenta de nuevo.");
-  await expect(page.getByText("En pocas palabras")).toBeVisible();
+  await expect(page.locator(".lectura[lang=es] > p")).toHaveText(espanol);
   await page.getByRole("button", { name: "Reintentar traducción" }).click();
-  await expect(page.getByText("Tarpuy yachachikuy kanqa.")).toBeVisible();
+  await expect(page.locator(".lectura[lang=quy] > p")).toHaveText(quechua);
+  const fuentes = page.locator("details.fuentes");
+  await expect(fuentes).not.toHaveAttribute("open");
+  await fuentes.locator("summary").click();
+  await expect(fuentes.getByText(espanol[1])).toBeVisible();
+  await expect(fuentes.locator("blockquote")).toHaveText([/Hay un taller de huertos\./, /Lleva tu DNI\./]);
   await page.getByRole("button", { name: "Escuchar en quechua" }).click();
   const enlace = page.getByRole("link", { name: "Descargar WAV" });
   await expect(enlace).toBeVisible();

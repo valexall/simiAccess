@@ -27,7 +27,6 @@ const MENSAJES = {
   traducir: "Traduciendo al quechua chanka…",
   audio: "Preparando la voz…",
 };
-const TIPOS_SECCION = { resumen: "En pocas palabras", dato: "Dato importante", paso: "Qué hacer" };
 const ONDA = [12, 16, 22, 16, 35, 51, 66, 43, 27, 64, 89, 116, 76, 55, 96, 134, 105, 64, 47, 84, 115, 75, 52, 31, 54, 76, 44, 22, 37, 64, 42, 23, 13];
 type Etapa = keyof typeof MENSAJES;
 
@@ -50,6 +49,8 @@ function App() {
   const tituloResultado = useRef<HTMLHeadingElement>(null);
   const caracteres = bloques.reduce((total, bloque) => total + [...bloque.texto].length, 0);
   const ocupado = etapa !== null;
+  const enQuechua = traduccion.length > 0;
+  const parrafos = enQuechua ? traduccion : secciones.map(({ texto }) => texto);
 
   useEffect(() => {
     const controlador = new AbortController();
@@ -282,21 +283,10 @@ function App() {
                     </button>
                   </>
                 )}
-                {secciones.map((seccion, indice) => (
-                  <article className="idea" key={indice}>
-                    <h3>{TIPOS_SECCION[seccion.tipo]}</h3>
-                    {traduccion[indice] && <p className="quechua" lang="quy">{traduccion[indice]}</p>}
-                    <details open={traduccion.length === 0 ? true : undefined}>
-                      <summary>{traduccion.length ? "Español y fragmento de origen" : "Español"} <ChevronDown size={15} /></summary>
-                      <p>{seccion.texto}</p>
-                      <blockquote>
-                        {seccion.fuente.cita}
-                        <cite>{bloques.find((bloque) => bloque.id === seccion.fuente.bloque_id)?.etiqueta ?? "Documento"}</cite>
-                      </blockquote>
-                    </details>
-                  </article>
-                ))}
-                {traduccion.length > 0 && (
+                <div className="lectura" lang={enQuechua ? "quy" : "es"}>
+                  {parrafos.map((parrafo, indice) => <p key={indice}>{parrafo}</p>)}
+                </div>
+                {enQuechua && (
                   <div className="audio">
                     {audioUrl && <audio ref={reproductor} src={audioUrl} controls aria-label="Explicación en quechua chanka" />}
                     {error?.etapa === "audio" && <div className="error" role="alert"><CircleAlert size={18} /> <span>{error.mensaje}</span></div>}
@@ -309,6 +299,23 @@ function App() {
                     {audioUrl && <a className="boton secundario" download="simiaccess-quechua.wav" href={audioUrl}><Download size={18} /> Descargar WAV</a>}
                   </div>
                 )}
+                <details className="fuentes">
+                  <summary>
+                    {enQuechua ? "Español y fuentes del documento" : "Fuentes del documento"}
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </summary>
+                  <div className="referencias">
+                    {secciones.map(({ texto, fuente }, indice) => (
+                      <div key={indice}>
+                        {enQuechua && <p>{texto}</p>}
+                        <blockquote>
+                          {fuente.cita}
+                          <cite>{bloques.find(({ id }) => id === fuente.bloque_id)?.etiqueta ?? "Documento"}</cite>
+                        </blockquote>
+                      </div>
+                    ))}
+                  </div>
+                </details>
                 <p className="nota">Explicación automática. Comprueba los datos importantes con el documento original.</p>
               </div>
             )}

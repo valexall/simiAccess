@@ -20,6 +20,7 @@ MAX_EXTRACTED_CHARACTERS = 20_000
 MAX_DOCX_UNCOMPRESSED = 40 * 1024 * 1024
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 FORMATOS = frozenset(("application/pdf", "image/jpeg", "image/png", DOCX, "text/plain"))
+TESSERACT_FALTANTE = "Tesseract no está instalado o no está en el PATH. Configura SIMIACCESS_TESSERACT si ya lo instalaste."
 
 
 class DocumentError(ValueError):
@@ -40,11 +41,11 @@ class OCRNoDisponible(RuntimeError):
 
 class ExtractorDocumentos:
     def __init__(self):
-        self.tesseract = os.getenv("SIMIACCESS_TESSERACT", "tesseract")
+        self.tesseract = os.getenv("SIMIACCESS_TESSERACT", "").strip() or "tesseract"
 
     def comprobar_ocr(self):
         if not shutil.which(self.tesseract):
-            raise OCRNoDisponible("Falta Tesseract en el servidor.")
+            raise OCRNoDisponible(TESSERACT_FALTANTE)
         try:
             idiomas = subprocess.run(
                 [self.tesseract, "--list-langs"], capture_output=True, check=True, timeout=10
@@ -178,7 +179,10 @@ class ExtractorDocumentos:
             )
         except subprocess.TimeoutExpired as error:
             raise DocumentError("El OCR tardó demasiado. Prueba con una imagen más pequeña.") from error
+        except FileNotFoundError as error:
+            raise OCRNoDisponible(TESSERACT_FALTANTE) from error
         except (OSError, subprocess.CalledProcessError) as error:
+            self.comprobar_ocr()
             raise OCRNoDisponible("El reconocimiento de imágenes no está disponible.") from error
         return salida.stdout.decode("utf-8").strip()
 
