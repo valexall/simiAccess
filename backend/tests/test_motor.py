@@ -19,6 +19,33 @@ class MotorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(limitar_fragmento("palabraextensa", lambda s: len(s) <= 7))
 
+    def test_sintetiza_segmentando_antes_de_normalizar_sin_modelos(self):
+        motor = Motor()
+        motor.torch = Mock()
+        motor.torch.inference_mode.return_value = nullcontext()
+        audio = Mock()
+        audio.numel.return_value = 4
+        audio.clamp.return_value.__mul__ = Mock(return_value=audio)
+        audio.short.return_value.numpy.return_value.astype.return_value.tobytes.return_value = bytes(8)
+        modelo = Mock()
+        modelo.config.sampling_rate = 16000
+        modelo.return_value.waveform.flatten.return_value.cpu.return_value = audio
+
+        class Entrada(dict):
+            input_ids = Mock()
+
+            def to(self, _dispositivo):
+                return self
+
+        tokenizer = Mock(return_value=Entrada())
+        motor.sintetizador = (tokenizer, modelo)
+        primero = "Primera oración " + "palabra " * 20 + "."
+        segundo = "Segunda oración " + "palabra " * 20 + "."
+        with patch("backend.simiaccess.motor.normalizar_para_voz", side_effect=str.lower) as normalizar:
+            self.assertTrue(motor.sintetizar(primero + " " + segundo).startswith(b"RIFF"))
+        self.assertEqual([c.args[0] for c in normalizar.call_args_list], [primero, segundo])
+        self.assertEqual([c.args[0] for c in tokenizer.call_args_list], [primero.lower(), segundo.lower()])
+
     def test_traduce_en_lotes_y_mantiene_el_orden_de_secciones_y_parrafos(self):
         motor = Motor()
         motor.tokenizer_traduccion = Mock()

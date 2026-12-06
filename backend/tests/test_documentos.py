@@ -2,7 +2,7 @@ from io import BytesIO
 import shutil
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from docx import Document
@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from backend.simiaccess.contratos import SolicitudExplicacion
 from backend.simiaccess.documentos import (
     DOCX,
     DocumentError,
@@ -50,6 +51,50 @@ def imagen_con_texto(formato):
 class DocumentosTests(unittest.TestCase):
     def setUp(self):
         self.extractor = ExtractorDocumentos()
+
+    def test_txt_reflujo_antes_de_bloques_y_aviso_solo_de_guiones(self):
+        texto = "La ofi-\ncina recibe\nsolicitudes.\nEl taller empieza."
+        resultado = self.extractor.extraer(texto.encode(), "text/plain")
+        self.assertEqual(resultado, {"bloques": [{"id": "documento", "etiqueta": "Párrafo 1",
+            "texto": "La oficina recibe solicitudes.\nEl taller empieza."}],
+            "avisos": ["Se unieron 1 palabras cortadas por saltos de línea."]})
+        resultado = self.extractor.extraer(b"Recibe\nsolicitudes.", "text/plain")
+        self.assertEqual(resultado["avisos"], [])
+
+    def test_docx_reflujo_por_parrafo_y_celda_sin_cruzar_fronteras(self):
+        documento = Document()
+        documento.add_paragraph("La ofi-\ncina recibe\nsolicitudes.")
+        documento.add_paragraph("Documento sepa-")
+        documento.add_paragraph("rado.")
+        tabla = documento.add_table(1, 1)
+        tabla.cell(0, 0).text = "La bi-\nblioteca abre."
+        archivo = BytesIO()
+        documento.save(archivo)
+        resultado = self.extractor.extraer(archivo.getvalue(), DOCX)
+        self.assertEqual([b["texto"] for b in resultado["bloques"]], [
+            "La oficina recibe solicitudes.\n\nDocumento sepa-\n\nrado.", "La biblioteca abre."])
+        self.assertEqual([b["id"] for b in resultado["bloques"]], ["documento-1", "documento-2"])
+        self.assertEqual(resultado["bloques"][1]["etiqueta"], "Tabla 1")
+        self.assertEqual(resultado["avisos"], ["Se unieron 2 palabras cortadas por saltos de línea."])
+
+    def test_pdf_reflujo_por_pagina_sin_unir_paginas_ni_cambiar_ids(self):
+        lector = Mock(is_encrypted=False)
+        lector.pages = [Mock(), Mock()]
+        lector.pages[0].extract_text.return_value = "La ofi-\ncina recibe\nsolicitudes.\nOtra bi-"
+        lector.pages[1].extract_text.return_value = "blioteca recibe\nsolicitudes."
+        with patch("backend.simiaccess.documentos.PdfReader", return_value=lector):
+            resultado = self.extractor.extraer(b"%PDF-ficticio", "application/pdf")
+        self.assertEqual(resultado, {"bloques": [
+            {"id": "pagina-1", "etiqueta": "Página 1", "texto": "La oficina recibe solicitudes.\nOtra bi-"},
+            {"id": "pagina-2", "etiqueta": "Página 2", "texto": "blioteca recibe solicitudes."}],
+            "avisos": ["Se unieron 1 palabras cortadas por saltos de línea."]})
+
+    def test_ocr_imagen_y_pdf_aplican_reflujo_e_informan(self):
+        for formato, tipo in (("PNG", "image/png"), ("PDF", "application/pdf")):
+            with self.subTest(formato=formato), patch.object(self.extractor, "_ocr", return_value="La ofi-\ncina recibe\nsolicitudes."):
+                resultado = self.extractor.extraer(imagen_con_texto(formato), tipo)
+                self.assertEqual(resultado["bloques"][0]["texto"], "La oficina recibe solicitudes.")
+                self.assertEqual(resultado["avisos"], ["Se unieron 1 palabras cortadas por saltos de línea."])
 
     def test_pdf_orden_y_paginas(self):
         resultado = self.extractor.extraer(pdf_con_texto(), "application/pdf")
@@ -103,12 +148,89 @@ class DocumentosTests(unittest.TestCase):
         documento.add_paragraph("Trae tu DNI")
         archivo = BytesIO()
         documento.save(archivo)
-        texto = self.extractor.extraer(archivo.getvalue(), DOCX)["bloques"][0]["texto"]
-        self.assertEqual(texto, "Convocatoria\nFecha | 15/12/2026\nTrae tu DNI")
+        bloques = self.extractor.extraer(archivo.getvalue(), DOCX)["bloques"]
+        # Ahora cada tabla es revisable por separado; el contenido y el orden
+        # siguen siendo exactamente los de la aserción original.
+        self.assertEqual("\n".join(bloque["texto"] for bloque in bloques),
+                         "Convocatoria\nFecha | 15/12/2026\nTrae tu DNI")
+        self.assertEqual([bloque["id"] for bloque in bloques], ["documento-1", "documento-2", "documento-3"])
+        self.assertEqual(bloques[1]["etiqueta"], "Tabla 1")
+
+    def test_docx_parrafos_titulos_y_tablas_se_revisan_en_orden(self):
+        documento = Document()
+        documento.add_paragraph("Requisitos")
+        contenido = "Texto que explica los requisitos de inscripción y cómo completar el trámite."
+        documento.add_paragraph(contenido)
+        for numero in (1, 2):
+            tabla = documento.add_table(2, 2)
+            tabla.cell(0, 0).text, tabla.cell(0, 1).text = f"Fecha {numero}", "15/12/2026"
+            tabla.cell(1, 0).text, tabla.cell(1, 1).text = "Hora", "09:00"
+            documento.add_paragraph(f"Después de la tabla {numero}.")
+        archivo = BytesIO()
+        documento.save(archivo)
+        resultado = self.extractor.extraer(archivo.getvalue(), DOCX)
+        self.assertEqual([bloque["texto"] for bloque in resultado["bloques"]], [
+            "Requisitos\n\n" + contenido,
+            "Fecha 1 | 15/12/2026\nHora | 09:00", "Después de la tabla 1.",
+            "Fecha 2 | 15/12/2026\nHora | 09:00", "Después de la tabla 2.",
+        ])
+        self.assertEqual([bloque["etiqueta"] for bloque in resultado["bloques"]][::2],
+                         ["Requisitos", "Párrafo 3", "Párrafo 5"])
+        self.assertEqual(resultado["avisos"], [])
+
+    def test_docx_muchas_tablas_agrupa_sin_perder_orden(self):
+        documento = Document()
+        esperados = []
+        for numero in range(1, 12):
+            documento.add_paragraph(f"Antes de tabla {numero}.")
+            tabla = documento.add_table(1, 1)
+            tabla.cell(0, 0).text = f"Celda {numero}"
+            esperados.extend([f"Antes de tabla {numero}.", f"Celda {numero}"])
+        archivo = BytesIO()
+        documento.save(archivo)
+        resultado = self.extractor.extraer(archivo.getvalue(), DOCX)
+        self.assertEqual(len(resultado["bloques"]), 10)
+        self.assertEqual("\n\n".join(bloque["texto"] for bloque in resultado["bloques"]), "\n\n".join(esperados))
+        self.assertEqual(resultado["avisos"], ["El documento se agrupó en 10 bloques para poder revisarlo."])
+
+    def test_txt_varios_parrafos_se_pueden_revisar_por_separado(self):
+        parrafos = [(f"Párrafo {numero}. " + "Información para revisar. " * 4).strip() for numero in range(1, 4)]
+        texto = "\n\n".join(parrafos).strip()
+        resultado = self.extractor.extraer(texto.encode(), "text/plain")
+        self.assertEqual(len(resultado["bloques"]), 3)
+        self.assertEqual("\n\n".join(bloque["texto"] for bloque in resultado["bloques"]), texto)
+        self.assertEqual(resultado["avisos"], [])
+
+    def test_txt_once_parrafos_y_veinte_mil_caracteres_respeta_contrato(self):
+        parrafos = [f"Párrafo {numero}. " + "a" * 1000 + "." for numero in range(1, 12)]
+        texto = "\n\n".join(parrafos)
+        texto += "b" * (20_000 - len(texto))
+        resultado = self.extractor.extraer(texto.encode(), "text/plain")
+        bloques = resultado["bloques"]
+        self.assertEqual(len(bloques), 10)
+        self.assertEqual(len({bloque["id"] for bloque in bloques}), 10)
+        self.assertEqual("\n\n".join(bloque["texto"] for bloque in bloques), texto)
+        self.assertLessEqual(sum(len(bloque["texto"]) for bloque in bloques), 20_000)
+        solicitud = SolicitudExplicacion(consentimiento=True, bloques=[
+            {"id": bloque["id"], "texto": bloque["texto"]} for bloque in bloques
+        ])
+        self.assertEqual(len(solicitud.bloques), 10)
+        self.assertEqual(resultado["avisos"], ["El documento se agrupó en 10 bloques para poder revisarlo."])
+
+    def test_docx_un_parrafo_conserva_id_documento(self):
+        documento = Document()
+        documento.add_paragraph("Inscripción")
+        archivo = BytesIO()
+        documento.save(archivo)
+        bloques = self.extractor.extraer(archivo.getvalue(), DOCX)["bloques"]
+        self.assertEqual(len(bloques), 1)
+        self.assertEqual(bloques[0]["id"], "documento")
+        self.assertEqual(bloques[0]["texto"], "Inscripción")
 
     def test_txt_utf8_con_bom(self):
-        texto = self.extractor.extraer("Inscripción".encode("utf-8-sig"), "text/plain")["bloques"][0]["texto"]
-        self.assertEqual(texto, "Inscripción")
+        bloques = self.extractor.extraer("Inscripción".encode("utf-8-sig"), "text/plain")["bloques"]
+        self.assertEqual(bloques[0]["texto"], "Inscripción")
+        self.assertEqual(bloques[0]["id"], "documento")
 
     def test_rechaza_firmas_y_archivos_danados(self):
         for contenido, tipo in (

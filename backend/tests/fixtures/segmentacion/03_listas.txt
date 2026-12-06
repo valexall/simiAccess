@@ -1,0 +1,5 @@
+Requisitos:
+• Lleva tu DNI.
+• Presenta una solicitud.
+1. Regístrate en la oficina.
+2. Espera la confirmación.

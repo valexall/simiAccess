@@ -1,9 +1,10 @@
 """API web de extracción, explicación, traducción y voz de SimiAccess."""
 
-from collections import deque
+from collections import deque, OrderedDict
 from contextlib import asynccontextmanager
 import logging
 import os
+from ipaddress import ip_address
 from threading import Lock, BoundedSemaphore
 from time import monotonic
 from typing import TypeVar
@@ -29,28 +30,45 @@ from .documentos import (
 from .motor import EntradaNoProcesable, InferenciaIncompleta, Motor, TiempoInferenciaAgotado
 from .normalizador import NormalizadorNoConfigurado
 from .simplificador import ErrorSimplificacion, Simplificador, SimplificadorNoConfigurado
+from .verificador import revisar_cobertura, verificar_explicacion, verificar_traduccion
 
 MAX_JSON_BYTES = 128 * 1024
+REINTENTO_OCUPADO_SEGUNDOS = 2
 log = logging.getLogger("uvicorn.error")
 Esquema = TypeVar("Esquema", bound=BaseModel)
 
 
+def avisos_seguros(verificar, origen, resultado, **opciones):
+    try:
+        return verificar(origen, resultado, **opciones)
+    except Exception:
+        # No registrar texto, mensajes de la excepción ni datos del documento.
+        return [{"nivel": "info", "tipo": "verificacion_no_disponible",
+                 "detalle": "No se pudo comprobar automáticamente: revisa los datos en el documento original."}]
+
+
 class ErrorAPI(Exception):
-    def __init__(self, estado, mensaje, codigo, headers=None):
+    def __init__(self, estado, mensaje, codigo, headers=None, categoria=None):
         super().__init__(mensaje)
         self.estado = estado
         self.codigo = codigo
+        self.categoria = categoria or {
+            "ocupado": "ocupado", "limite_solicitudes": "limite_solicitudes",
+            "tiempo_inferencia": "tiempo_agotado", "inferencia_incompleta": "modelo",
+            "proveedor_no_disponible": "servicio_externo",
+        }.get(codigo)
         self.headers = {"Cache-Control": "no-store", **(headers or {})}
 
 
 class Cupo:
     """Ventana móvil sin almacenar el documento ni la identidad de la persona."""
 
-    def __init__(self, limite: int, ventana: int):
+    def __init__(self, limite: int, ventana: int, categoria="limite_solicitudes"):
         if limite < 1:
             raise ValueError("Los límites de solicitudes deben ser positivos.")
         self.limite = limite
         self.ventana = ventana
+        self.categoria = categoria
         self.usos: deque[float] = deque()
         self.lock = Lock()
 
@@ -66,8 +84,57 @@ class Cupo:
                     "Se alcanzó el límite temporal de la demo. Intenta más tarde.",
                     "limite_uso",
                     {"Retry-After": str(espera)},
+                    categoria=self.categoria,
                 )
             self.usos.append(ahora)
+
+
+class CuposPorIP:
+    """Ventanas efímeras: como máximo 2048 IP y limite marcas por IP, sin logs."""
+
+    def __init__(self, limite, max_entradas=2048):
+        if limite < 1 or max_entradas < 1:
+            raise ValueError("Los límites por cliente deben ser positivos.")
+        self.limite = limite
+        self.max_entradas = max_entradas
+        self.entradas = OrderedDict()
+        self.lock = Lock()
+
+    def tomar(self, ip):
+        with self.lock:
+            ahora = monotonic()
+            for clave, usos in list(self.entradas.items()):
+                while usos and ahora - usos[0] >= 60:
+                    usos.popleft()
+                if not usos:
+                    del self.entradas[clave]
+            usos = self.entradas.get(ip)
+            if usos is None:
+                if len(self.entradas) >= self.max_entradas:
+                    espera = min(60 - (ahora - cola[-1]) for cola in self.entradas.values())
+                    self._rechazar(espera)
+                usos = deque()
+                self.entradas[ip] = usos
+            if len(usos) >= self.limite:
+                self._rechazar(60 - (ahora - usos[0]))
+            usos.append(ahora)
+
+    @staticmethod
+    def _rechazar(espera):
+        raise ErrorAPI(429, "Se alcanzó el límite de solicitudes por cliente. Intenta más tarde.",
+                       "limite_solicitudes", {"Retry-After": str(max(1, int(espera) + 1))})
+
+
+def ip_cliente(request, confiar_proxy=False):
+    directa = request.client.host if request.client else "desconocido"
+    if confiar_proxy:
+        primera = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+        try:
+            if len(primera) <= 45:
+                return str(ip_address(primera))
+        except ValueError:
+            pass
+    return directa
 
 
 async def leer_cuerpo(request: Request, limite: int) -> bytes:
@@ -124,7 +191,10 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
         raise ValueError("SIMIACCESS_MAX_ACTIVE debe ser positivo.")
     activos = BoundedSemaphore(max_activos)
     cupo_general = Cupo(int(os.getenv("SIMIACCESS_MAX_REQUESTS_PER_MINUTE", "60")), 60)
-    cupo_llm = Cupo(int(os.getenv("SIMIACCESS_MAX_LLM_PER_HOUR", "60")), 3600)
+    cupo_llm = Cupo(int(os.getenv("SIMIACCESS_MAX_LLM_PER_HOUR", "60")), 3600, categoria="limite_ia")
+    cupos_ip = CuposPorIP(int(os.getenv("SIMIACCESS_MAX_REQUESTS_PER_IP_PER_MINUTE", "30")))
+    confiar_proxy = os.getenv("SIMIACCESS_TRUST_PROXY", "0") == "1"
+    requerir_origen = os.getenv("SIMIACCESS_REQUIRE_ORIGIN", "0") == "1"
 
     @asynccontextmanager
     async def ciclo(_app):
@@ -145,7 +215,8 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
     @app.exception_handler(ErrorAPI)
     async def error_api(_request, error):
         return JSONResponse(
-            {"error": str(error), "codigo": error.codigo},
+            {"error": str(error), "codigo": error.codigo,
+             **({"categoria": error.categoria} if error.categoria else {})},
             status_code=error.estado,
             headers=error.headers,
         )
@@ -153,11 +224,15 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
     @asynccontextmanager
     async def etapa(request, nombre):
         origen = request.headers.get("origin")
+        if requerir_origen and request.method == "POST" and not origen:
+            raise ErrorAPI(403, "Esta solicitud requiere la cabecera Origin.", "origen_requerido")
         if origen and origen not in origenes:
             raise ErrorAPI(403, "Origen no autorizado.", "origen_no_autorizado")
+        cupos_ip.tomar(ip_cliente(request, confiar_proxy))
         cupo_general.tomar()
         if not activos.acquire(blocking=False):
-            raise ErrorAPI(429, "La demo está atendiendo otra solicitud. Intenta en unos segundos.", "ocupado")
+            raise ErrorAPI(429, "La demo está atendiendo otra solicitud. Intenta en unos segundos.", "ocupado",
+                           {"Retry-After": str(REINTENTO_OCUPADO_SEGUNDOS)})
         inicio = monotonic()
         resultado = "ok"
         try:
@@ -223,7 +298,19 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
             simplificador.comprobar_configuracion()
             cupo_llm.tomar()
             resultado = await run_in_threadpool(simplificador.explicar, datos.bloques)
-            return JSONResponse(resultado.model_dump(), headers={"Cache-Control": "no-store"})
+            respuesta = resultado.model_dump()
+            contexto = " ".join(s.texto for s in resultado.secciones)
+            respuesta["avisos"] = [avisos_seguros(verificar_explicacion, s.fuente.cita, s.texto, contexto=contexto)
+                                   for s in resultado.secciones]
+            try:
+                revision = revisar_cobertura(datos.bloques, resultado.secciones)
+                if revision:
+                    respuesta["revision"] = revision
+            except Exception:
+                # Una revisión fallida no descarta la explicación ni expone contenido.
+                respuesta["avisos"][0].append({"nivel": "info", "tipo": "cobertura_no_disponible",
+                    "detalle": "No se pudo revisar la cobertura del documento. Comprueba los requisitos y condiciones en el original."})
+            return JSONResponse(respuesta, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/traducir")
     async def traducir(request: Request):
@@ -232,9 +319,13 @@ def crear_app(*, extractor=None, motor=None, simplificador=None, precargar=None)
             secciones = await run_in_threadpool(motor.traducir_secciones, datos.secciones)
             try:
                 SolicitudAudio(secciones=secciones)
+                if len(secciones) != len(datos.secciones):
+                    raise InferenciaIncompleta("El modelo devolvió una traducción incompleta.")
             except ValidationError as error:
                 raise InferenciaIncompleta("El modelo devolvió una traducción fuera de los límites esperados.") from error
-            return JSONResponse({"secciones": secciones}, headers={"Cache-Control": "no-store"})
+            avisos = [avisos_seguros(verificar_traduccion, es, quy)
+                      for es, quy in zip(datos.secciones, secciones)]
+            return JSONResponse({"secciones": secciones, "avisos": avisos}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/audio")
     async def audio(request: Request):

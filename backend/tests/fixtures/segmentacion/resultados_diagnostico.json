@@ -1,0 +1,164 @@
+{
+  "01_abreviaturas.txt": {
+    "revision": [
+      "El Sr. Rojas y la Dra. Ramos viven en la Av. Grau. El trámite N.° 5 cuesta S/ 35.00. Trae DNI, etc. Vuelve mañana."
+    ],
+    "citas": [
+      "El Sr. Rojas y la Dra. Ramos viven en la Av. Grau. El trámite N.° 5 cuesta S/ 35.00. Trae DNI, etc. Vuelve mañana."
+    ],
+    "oraciones_nllb_simuladas": [
+      "El Sr. Rojas y la Dra. Ramos viven en la Av. Grau.",
+      "El trámite N.° 5 cuesta S/ 35.00.",
+      "Trae DNI, etc. Vuelve mañana."
+    ],
+    "tts_simulado": [
+      "el sr. rojas y la dra. ramos viven en la av. grau. el trámite n.° pichqa cuesta kimsa chunka pichqayuq coma chusaq chusaq sulis. trae di ini i, etc. vuelve mañana."
+    ]
+  },
+  "02_fechas_horas.txt": {
+    "revision": [
+      "El 15/12/2026 a las 9:00 a. m. comienza el taller. La inscripción es del 10 al 12 de diciembre."
+    ],
+    "citas": [
+      "El 15/12/2026 a las 9:00 a. m. comienza el taller. La inscripción es del 10 al 12 de diciembre."
+    ],
+    "oraciones_nllb_simuladas": [
+      "El 15/12/2026 a las 9:00 a. m. comienza el taller.",
+      "La inscripción es del 10 al 12 de diciembre."
+    ],
+    "tts_simulado": [
+      "el chunka pichqayuq punchaw, chunka iskayniyuq killa, iskay waranqa iskay chunka suqtayuq wata a las isqun ura a. m. comienza el taller. la inscripción es del chunka al chunka iskayniyuq de diciembre."
+    ]
+  },
+  "03_listas.txt": {
+    "revision": [
+      "Requisitos:\n• Lleva tu DNI.\n• Presenta una solicitud.\n1. Regístrate en la oficina.\n2. Espera la confirmación."
+    ],
+    "citas": [
+      "Requisitos:\n• Lleva tu DNI.\n• Presenta una solicitud.\n1. Regístrate en la oficina.\n2. Espera la confirmación."
+    ],
+    "oraciones_nllb_simuladas": [
+      "Requisitos:\n• Lleva tu DNI.\n• Presenta una solicitud.\n1.",
+      "Regístrate en la oficina.\n2.",
+      "Espera la confirmación."
+    ],
+    "tts_simulado": [
+      "requisitos:\n• lleva tu di ini i.\n• presenta una solicitud.\nhuk. regístrate en la oficina.\niskay. espera la confirmación."
+    ]
+  },
+  "04_titulos.txt": {
+    "revision": [
+      "REQUISITOS DE INSCRIPCIÓN\n\nPresenta tu DNI en la oficina antes de la fecha indicada. La inscripción es gratuita.",
+      "HORARIO\n\nLa oficina atiende de lunes a viernes durante la mañana."
+    ],
+    "citas": [
+      "REQUISITOS DE INSCRIPCIÓN\n\nPresenta tu DNI en la oficina antes de la fecha indicada. La inscripción es gratuita.",
+      "HORARIO\n\nLa oficina atiende de lunes a viernes durante la mañana."
+    ],
+    "oraciones_nllb_simuladas": [
+      "REQUISITOS DE INSCRIPCIÓN",
+      "Presenta tu DNI en la oficina antes de la fecha indicada.",
+      "La inscripción es gratuita.",
+      "HORARIO",
+      "La oficina atiende de lunes a viernes durante la mañana."
+    ],
+    "tts_simulado": [
+      "requisitos de inscripción",
+      "presenta tu di ini i en la oficina antes de la fecha indicada. la inscripción es gratuita.",
+      "horario",
+      "la oficina atiende de lunes a viernes durante la mañana."
+    ]
+  },
+  "05_saltos_pdf.txt": {
+    "revision": [
+      "La inscripción se realiza en la ofi-\ncina de la biblioteca, donde debes\npresentar tu documento de identidad.\nEl taller empieza el 15/12/2026."
+    ],
+    "citas": [
+      "La inscripción se realiza en la ofi-\ncina de la biblioteca, donde debes\npresentar tu documento de identidad.\nEl taller empieza el 15/12/2026."
+    ],
+    "oraciones_nllb_simuladas": [
+      "La inscripción se realiza en la ofi-\ncina de la biblioteca, donde debes\npresentar tu documento de identidad.",
+      "El taller empieza el 15/12/2026."
+    ],
+    "tts_simulado": [
+      "la inscripción se realiza en la ofi-\ncina de la biblioteca, donde debes\npresentar tu documento de identidad.\nel taller empieza el chunka pichqayuq punchaw, chunka iskayniyuq killa, iskay waranqa iskay chunka suqtayuq wata."
+    ]
+  },
+  "06_oracion_larga.txt": {
+    "revision": [
+      "La persona interesada debe acercarse a la biblioteca comunitaria durante el horario de atención establecido para completar la inscripción en el taller de huertos familiares, presentar su documento de identidad vigente a la persona encargada de la recepción, registrar su nombre y número de contacto en el formulario correspondiente, recoger el comprobante que se entregará en el mismo lugar y regresar el día señalado con una botella de agua y un recipiente reutilizable para participar en las actividades previstas."
+    ],
+    "citas": [
+      "La persona interesada debe acercarse a la biblioteca comunitaria durante el horario de atención establecido para completar la inscripción en el taller de huertos familiares, presentar su documento de identidad vigente a la persona encargada de la recepción, registrar su nombre y número de contacto en el formulario",
+      "correspondiente, recoger el comprobante que se entregará en el mismo lugar y regresar el día señalado con una botella de agua y un recipiente reutilizable para participar en las actividades previstas."
+    ],
+    "oraciones_nllb_simuladas": [
+      "La persona interesada debe acercarse a la biblioteca comunitaria durante el horario de atención establecido para completar la inscripción en el taller de huertos familiares, presentar su documento de identidad vigente a la persona encargada de la recepción, registrar su nombre y número de contacto en el formulario correspondiente, recoger el comprobante que se entregará en el mismo lugar y regresar el día señalado con una botella de agua y un recipiente reutilizable para participar en las actividades previstas."
+    ],
+    "tts_simulado": [
+      "la persona interesada debe acercarse a la biblioteca comunitaria durante el horario de atención establecido para completar la inscripción en el taller de huertos familiares, presentar su documento de identidad vigente a la persona encargada de la recepción, registrar su nombre y",
+      "número de contacto en el formulario correspondiente, recoger el comprobante que se entregará en el mismo lugar y regresar el día señalado con una botella de agua y un recipiente reutilizable para participar en las actividades previstas."
+    ]
+  },
+  "07_enumeraciones.txt": {
+    "revision": [
+      "Para participar necesitas lo siguiente: tu DNI vigente; un formulario firmado; y una botella de agua. Entrega todo en recepción."
+    ],
+    "citas": [
+      "Para participar necesitas lo siguiente: tu DNI vigente; un formulario firmado; y una botella de agua. Entrega todo en recepción."
+    ],
+    "oraciones_nllb_simuladas": [
+      "Para participar necesitas lo siguiente: tu DNI vigente; un formulario firmado; y una botella de agua.",
+      "Entrega todo en recepción."
+    ],
+    "tts_simulado": [
+      "para participar necesitas lo siguiente: tu di ini i vigente; un formulario firmado; y una botella de agua. entrega todo en recepción."
+    ]
+  },
+  "08_comillas.txt": {
+    "revision": [
+      "La coordinadora dijo: «Trae tu DNI». (La entrada es gratuita.) Luego añadió: «Espera… Ahora puedes ingresar». Fin."
+    ],
+    "citas": [
+      "La coordinadora dijo: «Trae tu DNI». (La entrada es gratuita.) Luego añadió: «Espera… Ahora puedes ingresar». Fin."
+    ],
+    "oraciones_nllb_simuladas": [
+      "La coordinadora dijo: «Trae tu DNI». (La entrada es gratuita.) Luego añadió: «Espera…",
+      "Ahora puedes ingresar».",
+      "Fin."
+    ],
+    "tts_simulado": [
+      "la coordinadora dijo: «trae tu di ini i». (la entrada es gratuita.) luego añadió: «espera…",
+      "ahora puedes ingresar». fin."
+    ]
+  },
+  "09_convocatoria.txt": {
+    "revision": [
+      "Convocatoria ficticia — Taller de huertos familiares de Quinua\n\nLa biblioteca comunitaria de Quinua invita a personas mayores de 18 años a un taller gratuito de huertos familiares. La actividad se realizará el 15/12/2026 a las 9:00 de la mañana, en el patio de la biblioteca.",
+      "Para participar, inscríbete en la recepción de la biblioteca antes del 12/12/2026. Lleva tu DNI para la inscripción. Hay 25 cupos en total.",
+      "El día del taller trae una botella de agua y un recipiente reutilizable. La biblioteca entregará las semillas y las herramientas."
+    ],
+    "citas": [
+      "Convocatoria ficticia — Taller de huertos familiares de Quinua\n\nLa biblioteca comunitaria de Quinua invita a personas mayores de 18 años a un taller gratuito de huertos familiares. La actividad se realizará el 15/12/2026 a las 9:00 de la mañana, en el patio de la biblioteca.",
+      "Para participar, inscríbete en la recepción de la biblioteca antes del 12/12/2026. Lleva tu DNI para la inscripción. Hay 25 cupos en total.",
+      "El día del taller trae una botella de agua y un recipiente reutilizable. La biblioteca entregará las semillas y las herramientas."
+    ],
+    "oraciones_nllb_simuladas": [
+      "Convocatoria ficticia — Taller de huertos familiares de Quinua",
+      "La biblioteca comunitaria de Quinua invita a personas mayores de 18 años a un taller gratuito de huertos familiares.",
+      "La actividad se realizará el 15/12/2026 a las 9:00 de la mañana, en el patio de la biblioteca.",
+      "Para participar, inscríbete en la recepción de la biblioteca antes del 12/12/2026.",
+      "Lleva tu DNI para la inscripción.",
+      "Hay 25 cupos en total.",
+      "El día del taller trae una botella de agua y un recipiente reutilizable.",
+      "La biblioteca entregará las semillas y las herramientas."
+    ],
+    "tts_simulado": [
+      "convocatoria ficticia — taller de huertos familiares de quinua",
+      "la biblioteca comunitaria de quinua invita a personas mayores de chunka pusaqyuq años a un taller gratuito de huertos familiares. la actividad se realizará el chunka pichqayuq punchaw, chunka iskayniyuq killa, iskay waranqa iskay chunka suqtayuq wata a las isqun ura de la mañana,",
+      "en el patio de la biblioteca.",
+      "para participar, inscríbete en la recepción de la biblioteca antes del chunka iskayniyuq punchaw, chunka iskayniyuq killa, iskay waranqa iskay chunka suqtayuq wata. lleva tu di ini i para la inscripción. hay iskay chunka pichqayuq cupos en total.",
+      "el día del taller trae una botella de agua y un recipiente reutilizable. la biblioteca entregará las semillas y las herramientas."
+    ]
+  }
+}

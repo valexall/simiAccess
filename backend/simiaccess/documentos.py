@@ -13,6 +13,8 @@ from docx.table import Table
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
 
+from .segmentacion import Fragmento, agrupar_fragmentos, contar_guiones_ocr, reflujo, segmentar_parrafos
+
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_DOCUMENT_PAGES = 10
 MAX_IMAGE_PIXELS = 16_000_000
@@ -67,11 +69,23 @@ class ExtractorDocumentos:
                 raise UnsupportedDocumentError("El archivo no es un PDF válido.")
             bloques, avisos = self._extraer_pdf(contenido)
         elif tipo in ("image/jpeg", "image/png"):
-            bloques = [self._bloque("imagen", "Imagen", self._extraer_imagen(contenido, tipo))]
+            original = self._extraer_imagen(contenido, tipo)
+            texto, _ = reflujo(original)
+            recompuestas = contar_guiones_ocr(original)
+            self._avisar_guiones(avisos, recompuestas)
+            bloques = [self._bloque("imagen", "Imagen", texto)]
         elif tipo == DOCX:
-            bloques = [self._bloque("documento", "Documento", self._extraer_docx(contenido))]
+            bloques, agrupados = agrupar_fragmentos(self._extraer_docx(contenido, avisos))
+            if agrupados:
+                avisos.append(f"El documento se agrupó en {len(bloques)} bloques para poder revisarlo.")
         elif tipo == "text/plain":
-            bloques = [self._bloque("documento", "Documento", self._extraer_txt(contenido))]
+            original = self._extraer_txt(contenido)
+            texto, _ = reflujo(original)
+            recompuestas = contar_guiones_ocr(original)
+            self._avisar_guiones(avisos, recompuestas)
+            bloques, agrupados = agrupar_fragmentos(segmentar_parrafos(texto))
+            if agrupados:
+                avisos.append(f"El documento se agrupó en {len(bloques)} bloques para poder revisarlo.")
         else:
             raise UnsupportedDocumentError("Usa PDF, JPG, PNG, DOCX o TXT.")
 
@@ -80,6 +94,11 @@ class ExtractorDocumentos:
             raise DocumentError("No se encontró texto legible. Prueba con una imagen más nítida.")
         self._comprobar_longitud(sum(len(bloque["texto"]) for bloque in bloques))
         return {"bloques": bloques, "avisos": avisos}
+
+    @staticmethod
+    def _avisar_guiones(avisos, cantidad):
+        if cantidad:
+            avisos.append(f"Se unieron {cantidad} palabras cortadas por saltos de línea.")
 
     @staticmethod
     def _bloque(id_bloque, etiqueta, texto):
@@ -100,6 +119,7 @@ class ExtractorDocumentos:
                 raise DocumentTooLargeError("El PDF supera el límite de 10 páginas.")
             bloques, avisos = [], []
             caracteres = 0
+            recompuestas = 0
             fin_ocr = monotonic() + 55
             for indice, pagina in enumerate(lector.pages):
                 texto = (pagina.extract_text() or "").strip()
@@ -112,9 +132,12 @@ class ExtractorDocumentos:
                         texto = self._ocr(imagen, fin_ocr).strip()
                 if not texto:
                     avisos.append(f"No se reconoció texto en la página {indice + 1}.")
+                recompuestas += contar_guiones_ocr(texto)
+                texto, _ = reflujo(texto)
                 caracteres += len(texto)
                 self._comprobar_longitud(caracteres)
                 bloques.append(self._bloque(f"pagina-{indice + 1}", f"Página {indice + 1}", texto))
+            self._avisar_guiones(avisos, recompuestas)
             return bloques, avisos
         except (DocumentError, OCRNoDisponible):
             raise
@@ -197,7 +220,7 @@ class ExtractorDocumentos:
         return texto
 
     @staticmethod
-    def _extraer_docx(contenido):
+    def _extraer_docx(contenido, avisos=None):
         archivo = BytesIO(contenido)
         if not is_zipfile(archivo):
             raise UnsupportedDocumentError("El archivo no es un DOCX válido.")
@@ -214,20 +237,42 @@ class ExtractorDocumentos:
 
             archivo.seek(0)
             documento = Document(archivo)
-            lineas = []
+            fragmentos = []
+            parrafos = []
+            numero_tabla = 0
+            recompuestas = 0
             for elemento in documento.iter_inner_content():
                 if isinstance(elemento, Table):
+                    # La tabla marca una frontera: ningún título o párrafo corto
+                    # cruza esta frontera salvo al imponer el máximo de bloques.
+                    fragmentos.extend(segmentar_parrafos("\n\n".join(parrafos)))
+                    parrafos = []
+                    numero_tabla += 1
+                    filas = []
                     for fila in elemento.rows:
                         celdas = []
                         anterior = None
                         for celda in fila.cells:
                             if celda._tc is not anterior:
-                                celdas.append(celda.text.strip())
+                                textos = []
+                                for parrafo in celda.paragraphs:
+                                    texto, _ = reflujo(parrafo.text)
+                                    recompuestas += contar_guiones_ocr(parrafo.text)
+                                    textos.append(texto)
+                                celdas.append("\n".join(textos).strip())
                                 anterior = celda._tc
-                        lineas.append(" | ".join(celdas))
+                        filas.append(" | ".join(celdas))
+                    texto_tabla = "\n".join(filas).strip()
+                    if texto_tabla:
+                        fragmentos.append(Fragmento(texto_tabla, f"Tabla {numero_tabla}"))
                 else:
-                    lineas.append(elemento.text.strip())
-            return "\n".join(linea for linea in lineas if linea)
+                    texto, _ = reflujo(elemento.text)
+                    recompuestas += contar_guiones_ocr(elemento.text)
+                    parrafos.append(texto)
+            fragmentos.extend(segmentar_parrafos("\n\n".join(parrafos)))
+            if avisos is not None:
+                ExtractorDocumentos._avisar_guiones(avisos, recompuestas)
+            return fragmentos
         except DocumentError:
             raise
         except Exception as error:

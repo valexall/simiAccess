@@ -4,11 +4,11 @@ from functools import cached_property
 from io import BytesIO
 from itertools import islice
 import os
-import re
 from time import monotonic
 import wave
 
 from .normalizador import normalizar_para_voz
+from .segmentacion import EntradaNoProcesable, dividir_para_voz, separar_oraciones, separar_parrafos_seguros
 
 BASE_TRADUCCION = "facebook/nllb-200-distilled-600M"
 BASE_VOZ = "facebook/mms-tts-quy"
@@ -16,16 +16,10 @@ ORIGEN = "spa_Latn"
 DESTINO = "quy_Latn"
 MAX_ENTRADA_NLLB = 512
 MAX_SALIDA_NLLB = 256
-TIEMPO_INFERENCIA = 75
+TIEMPO_INFERENCIA = 150
 TAMANO_LOTE_NLLB = 4
 MENSAJE_TIEMPO_TRADUCCION = "La traducción tardó demasiado. Reintenta la traducción."
 MENSAJE_TRADUCCION_INCOMPLETA = "El modelo no terminó la traducción de una sección. Puedes reintentar."
-CORTE_FRASE = re.compile(r"(?<=[!?…])\s+|(?<=\.)\s+(?=[¿¡A-ZÁÉÍÓÚÜÑ])")
-ABREVIATURA = re.compile(r"\b(?:Sr|Sra|Dr|Dra|Av|Jr|Uds?|núm|pág|etc|[A-Z])\.$", re.I)
-
-
-class EntradaNoProcesable(ValueError):
-    """El texto contiene una entrada que el modelo no puede procesar."""
 
 
 class InferenciaIncompleta(RuntimeError):
@@ -42,14 +36,8 @@ def _comprobar_plazo(plazo, mensaje):
 
 
 def separar_frases(texto):
-    inicio = 0
-    for corte in CORTE_FRASE.finditer(texto):
-        frase = texto[inicio:corte.start()].strip()
-        if frase and not ABREVIATURA.search(frase):
-            yield frase
-            inicio = corte.end()
-    if resto := texto[inicio:].strip():
-        yield resto
+    """Compatibilidad para quienes aún importan el separador anterior."""
+    yield from (unidad.texto for unidad in separar_oraciones(texto))
 
 
 def limitar_fragmento(frase, cabe):
@@ -125,12 +113,12 @@ class Motor:
         tamanos_por_seccion = []
         for texto in secciones:
             tamanos_parrafos = []
-            for parrafo in re.split(r"\n\s*\n", texto.strip()):
+            for parrafo in separar_parrafos_seguros(texto):
                 fragmentos = [
                     segmento
-                    for frase in separar_frases(parrafo)
+                    for unidad in separar_oraciones(parrafo.texto)
                     for segmento in limitar_fragmento(
-                        frase, lambda s: len(tokenizer.encode(s, verbose=False)) <= MAX_ENTRADA_NLLB
+                        unidad.texto, lambda s: len(tokenizer.encode(s, verbose=False)) <= MAX_ENTRADA_NLLB
                     )
                 ]
                 if fragmentos:
@@ -209,35 +197,33 @@ class Motor:
     def sintetizar(self, texto):
         torch = self.torch
         tokenizer, modelo = self.sintetizador
-        texto = normalizar_para_voz(texto)
         frecuencia = modelo.config.sampling_rate
         archivo = BytesIO()
         plazo = monotonic() + TIEMPO_INFERENCIA
         muestras_totales = 0
         with wave.open(archivo, "wb") as wav:
             wav.setparams((1, 2, frecuencia, 0, "NONE", "not compressed"))
-            for parrafo in re.split(r"\n\s*\n", texto.strip()):
+            for parrafo in separar_parrafos_seguros(texto):
                 nueva_seccion = True
-                for frase in separar_frases(parrafo):
-                    for segmento in limitar_fragmento(frase, lambda s: len(s) <= 280):
-                        _comprobar_plazo(plazo, "La voz tardó demasiado. Puedes reintentar el audio.")
-                        entrada = tokenizer(segmento, return_tensors="pt").to(self.dispositivo)
-                        if not entrada.input_ids.numel():
-                            raise EntradaNoProcesable("El texto tiene caracteres que el modelo de voz no puede leer.")
-                        with torch.inference_mode():
-                            audio = modelo(**entrada).waveform.flatten().cpu()
-                        _comprobar_plazo(plazo, "La voz tardó demasiado. Puedes reintentar el audio.")
-                        if not audio.numel() or not torch.isfinite(audio).all():
-                            raise InferenciaIncompleta("El modelo no devolvió audio válido. Puedes reintentar.")
-                        pausa = int(frecuencia * (0.34 if nueva_seccion else 0.14)) if muestras_totales else 0
-                        muestras_totales += pausa + audio.numel()
-                        if muestras_totales > 240 * frecuencia:
-                            raise EntradaNoProcesable("El audio supera los cuatro minutos.")
-                        if pausa:
-                            wav.writeframesraw(bytes(pausa * 2))
-                        muestras = (audio.clamp(-1, 1) * 32767).short().numpy().astype("<i2")
-                        wav.writeframesraw(muestras.tobytes())
-                        nueva_seccion = False
+                for segmento in dividir_para_voz(parrafo.texto, normalizar_para_voz):
+                    _comprobar_plazo(plazo, "La voz tardó demasiado. Puedes reintentar el audio.")
+                    entrada = tokenizer(segmento, return_tensors="pt").to(self.dispositivo)
+                    if not entrada.input_ids.numel():
+                        raise EntradaNoProcesable("El texto tiene caracteres que el modelo de voz no puede leer.")
+                    with torch.inference_mode():
+                        audio = modelo(**entrada).waveform.flatten().cpu()
+                    _comprobar_plazo(plazo, "La voz tardó demasiado. Puedes reintentar el audio.")
+                    if not audio.numel() or not torch.isfinite(audio).all():
+                        raise InferenciaIncompleta("El modelo no devolvió audio válido. Puedes reintentar.")
+                    pausa = int(frecuencia * (0.34 if nueva_seccion else 0.14)) if muestras_totales else 0
+                    muestras_totales += pausa + audio.numel()
+                    if muestras_totales > 240 * frecuencia:
+                        raise EntradaNoProcesable("El audio supera los cuatro minutos.")
+                    if pausa:
+                        wav.writeframesraw(bytes(pausa * 2))
+                    muestras = (audio.clamp(-1, 1) * 32767).short().numpy().astype("<i2")
+                    wav.writeframesraw(muestras.tobytes())
+                    nueva_seccion = False
         if not muestras_totales:
             raise InferenciaIncompleta("El modelo no generó audio para este texto. Puedes reintentar.")
         return archivo.getvalue()

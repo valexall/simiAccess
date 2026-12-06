@@ -67,7 +67,11 @@ class FlujoTests(unittest.TestCase):
             "secciones": [seccion["texto"] for seccion in explicacion.json()["secciones"]]
         })
         self.assertEqual(traducido.status_code, 200)
-        audio = self.cliente.post("/api/audio", json=traducido.json())
+        # La respuesta de traducción añade avisos; audio solo acepta secciones.
+        # El DNI está en otra sección: no se presenta como una omisión del resumen.
+        self.assertEqual(explicacion.json()["avisos"], [[], []])
+        self.assertEqual(traducido.json()["avisos"], [[], []])
+        audio = self.cliente.post("/api/audio", json={"secciones": traducido.json()["secciones"]})
         self.assertEqual(audio.status_code, 200)
         self.assertEqual(audio.headers["content-type"], "audio/wav")
         self.motor.sintetizar.assert_called_once_with("Tarpuy yachachikuy.\n\nDNIykita apay.")
@@ -82,6 +86,38 @@ class FlujoTests(unittest.TestCase):
     def test_no_contacta_al_proveedor_sin_consentimiento(self):
         respuesta = self.cliente.post("/api/explicar", json={**self.datos, "consentimiento": False})
         self.assertEqual(respuesta.status_code, 403)
+        self.proveedor.opener.open.assert_not_called()
+
+    def test_rechaza_once_bloques_antes_de_contactar_al_proveedor(self):
+        respuesta = self.cliente.post("/api/explicar", json={
+            "consentimiento": True,
+            "bloques": [{"id": f"documento-{numero}", "texto": TEXTO} for numero in range(1, 12)],
+        })
+        self.assertEqual(respuesta.status_code, 422)
+        self.assertEqual(respuesta.json()["codigo"], "datos_invalidos")
+        self.proveedor.opener.open.assert_not_called()
+
+    def test_acepta_diez_bloques_y_rechaza_mas_de_veinte_mil_caracteres(self):
+        # Mismos 20 000 caracteres y diez bloques; palabras divisibles para que
+        # esta prueba mida el contrato. Una palabra de 2000 ya no puede generar
+        # citas de <=320 sin partirla; su rechazo se comprueba por separado.
+        bloques = [{"id": f"documento-{numero}", "texto": "a " * 999 + "aa"} for numero in range(1, 11)]
+        # Un proveedor simulado basta para el límite superior válido.
+        self.assertEqual(self.cliente.post("/api/explicar", json={
+            "consentimiento": True, "bloques": bloques,
+        }).status_code, 200)
+        self.proveedor.opener.open.reset_mock()
+        bloques[-1]["texto"] += "b"
+        respuesta = self.cliente.post("/api/explicar", json={"consentimiento": True, "bloques": bloques})
+        self.assertEqual(respuesta.status_code, 422)
+        self.assertEqual(respuesta.json()["codigo"], "datos_invalidos")
+        self.proveedor.opener.open.assert_not_called()
+
+    def test_cita_indivisible_no_se_trunca_ni_contacta_proveedor(self):
+        respuesta = self.cliente.post("/api/explicar", json={"consentimiento": True,
+            "bloques": [{"id": "documento", "texto": "a" * 2000}]})
+        self.assertEqual(respuesta.status_code, 422)
+        self.assertEqual(respuesta.json()["codigo"], "contenido_invalido")
         self.proveedor.opener.open.assert_not_called()
 
     def test_rechaza_origen_y_payload_excesivo(self):
@@ -137,7 +173,8 @@ class FlujoTests(unittest.TestCase):
         self.motor.traducir_secciones.side_effect = TiempoInferenciaAgotado("La traducción tardó demasiado.")
         respuesta = self.cliente.post("/api/traducir", json={"secciones": ["Hola."]})
         self.assertEqual(respuesta.status_code, 504)
-        self.assertEqual(respuesta.json(), {"error": "La traducción tardó demasiado.", "codigo": "tiempo_inferencia"})
+        self.assertEqual(respuesta.json(), {"error": "La traducción tardó demasiado.",
+                         "codigo": "tiempo_inferencia", "categoria": "tiempo_agotado"})
 
     def test_traduccion_fuera_de_limites_se_atribuye_al_modelo(self):
         self.motor.traducir_secciones.return_value = ["a" * 641]

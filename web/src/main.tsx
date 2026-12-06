@@ -2,14 +2,16 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AudioLines, Check, ChevronDown, CircleAlert, CloudUpload, Download, FileText,
-  Headphones, Languages, LoaderCircle, LockKeyhole, RotateCcw, Volume2,
+  AudioLines, Check, CircleAlert, CloudUpload, FileText,
+  Headphones, Languages, LoaderCircle, LockKeyhole, Volume2,
 } from "lucide-react";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import * as api from "./api";
-import type { Bloque, Seccion } from "./api";
+import { ErrorEtapa } from "./api";
+import type { Aviso, Bloque, RevisionDocumento, Seccion } from "./api";
 import "./styles.css";
+import { ResultadoPorSecciones } from "./ResultadoPorSecciones";
 
 const LIMITE_ARCHIVO = 10 * 1024 * 1024;
 const LIMITE_TEXTO = 20_000;
@@ -23,34 +25,34 @@ const TIPOS: Readonly<Record<string, string>> = {
 };
 const MENSAJES = {
   extraer: "Extrayendo el texto…",
-  explicar: "Encontrando lo más importante…",
-  traducir: "Traduciendo al quechua chanka…",
-  audio: "Preparando la voz…",
+  explicar: "Preparando la explicación",
+  traducir: "Traduciendo",
+  audio: "Preparando el audio",
 };
 const ONDA = [12, 16, 22, 16, 35, 51, 66, 43, 27, 64, 89, 116, 76, 55, 96, 134, 105, 64, 47, 84, 115, 75, 52, 31, 54, 76, 44, 22, 37, 64, 42, 23, 13];
 type Etapa = keyof typeof MENSAJES;
+type BloqueRevision = Bloque & { quitado?: boolean };
 
 function App() {
   const [archivo, setArchivo] = useState<File | null>(null);
-  const [bloques, setBloques] = useState<Bloque[]>([]);
+  const [bloques, setBloques] = useState<BloqueRevision[]>([]);
   const [avisos, setAvisos] = useState<string[]>([]);
   const [consentimiento, setConsentimiento] = useState(false);
   const [proveedor, setProveedor] = useState("el proveedor de IA");
   const [secciones, setSecciones] = useState<Seccion[]>([]);
-  const [traduccion, setTraduccion] = useState<string[]>([]);
-  const [audio, setAudio] = useState<Blob | null>(null);
-  const [audioUrl, setAudioUrl] = useState("");
+  const [versionResultado, setVersionResultado] = useState(0);
+  const [avisosExplicacion, setAvisosExplicacion] = useState<Aviso[][]>([]);
+  const [revisionDocumento, setRevisionDocumento] = useState<RevisionDocumento[]>([]);
   const [etapa, setEtapa] = useState<Etapa | null>(null);
-  const [error, setError] = useState<{ etapa: Etapa; mensaje: string } | null>(null);
+  const [mensajeReintento, setMensajeReintento] = useState<string | null>(null);
+  const [error, setError] = useState<{ etapa: Etapa; mensaje: string; codigo?: string } | null>(null);
   const [arrastrando, setArrastrando] = useState(false);
   const operacion = useRef<AbortController | null>(null);
-  const reproductor = useRef<HTMLAudioElement>(null);
   const tituloRevision = useRef<HTMLHeadingElement>(null);
   const tituloResultado = useRef<HTMLHeadingElement>(null);
-  const caracteres = bloques.reduce((total, bloque) => total + [...bloque.texto].length, 0);
+  const bloquesParaEnviar = bloques.filter(({ quitado, texto }) => !quitado && texto.trim());
+  const caracteres = bloquesParaEnviar.reduce((total, bloque) => total + [...bloque.texto.trim()].length, 0);
   const ocupado = etapa !== null;
-  const enQuechua = traduccion.length > 0;
-  const parrafos = enQuechua ? traduccion : secciones.map(({ texto }) => texto);
 
   useEffect(() => {
     const controlador = new AbortController();
@@ -61,29 +63,21 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!audio) {
-      setAudioUrl("");
-      return;
-    }
-    const url = URL.createObjectURL(audio);
-    setAudioUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [audio]);
-
-  useEffect(() => {
-    if (audioUrl) void reproductor.current?.play().catch(() => {});
-  }, [audioUrl]);
-
   function reiniciarResultado() {
+    setRevisionDocumento([]);
+    setAvisosExplicacion([]);
     setSecciones([]);
-    setTraduccion([]);
-    setAudio(null);
     setConsentimiento(false);
   }
 
+  function cambiarBloque(id: string, cambios: Partial<Pick<BloqueRevision, "texto" | "quitado">>) {
+    setBloques((actuales) => actuales.map((actual) => actual.id === id ? { ...actual, ...cambios } : actual));
+    reiniciarResultado();
+    setError(null);
+  }
+
   async function ejecutar(nombre: Etapa, accion: (controlador: AbortController) => Promise<void>) {
-    if (operacion.current) return;
+    if (operacion.current || ocupado) return;
     const controlador = new AbortController();
     operacion.current = controlador;
     setEtapa(nombre);
@@ -95,9 +89,11 @@ function App() {
         setError({
           etapa: causa instanceof ErrorEtapa ? causa.etapa : nombre,
           mensaje: causa instanceof Error ? causa.message : "Algo salió mal. Puedes reintentar.",
+          codigo: causa instanceof ErrorEtapa ? causa.codigo : undefined,
         });
       }
     } finally {
+      setMensajeReintento(null);
       operacion.current = null;
       if (!controlador.signal.aborted) setEtapa(null);
     }
@@ -112,7 +108,7 @@ function App() {
     setBloques([]);
     setAvisos([]);
     reiniciarResultado();
-    const respuesta = await api.extraer(nuevo, tipo, signal);
+    const respuesta = await api.extraer(nuevo, tipo, signal, setMensajeReintento);
     if (!respuesta.bloques?.length) throw new Error("No se encontró texto legible.");
     setBloques(respuesta.bloques);
     setAvisos(respuesta.avisos ?? []);
@@ -135,7 +131,7 @@ function App() {
   function soltar(evento: DragEvent<HTMLElement>) {
     evento.preventDefault();
     setArrastrando(false);
-    if (operacion.current) return;
+    if (operacion.current || ocupado) return;
     if (evento.dataTransfer.files.length > 1) {
       setError({ etapa: "extraer", mensaje: "Sube un documento a la vez." });
       return;
@@ -143,33 +139,16 @@ function App() {
     seleccionar(evento.dataTransfer.files[0]);
   }
 
-  async function traducirResultado(resultado: Seccion[], signal: AbortSignal) {
-    setEtapa("traducir");
-    try {
-      setTraduccion(await api.traducir(resultado, signal));
-      requestAnimationFrame(() => tituloResultado.current?.focus());
-    } catch (causa) {
-      throw new ErrorEtapa("traducir", causa instanceof Error ? causa.message : "No se pudo traducir la explicación.");
-    }
-  }
-
   function generar() {
-    if (!consentimiento || !bloques.some(({ texto }) => texto.trim()) || caracteres > LIMITE_TEXTO) return;
+    if (!consentimiento || !bloquesParaEnviar.length || caracteres > LIMITE_TEXTO) return;
     void ejecutar("explicar", async ({ signal }) => {
-      const resultado = await api.explicar(bloques, signal);
-      setSecciones(resultado);
-      setTraduccion([]);
-      setAudio(null);
-      await traducirResultado(resultado, signal);
+      const resultado = await api.explicar(bloquesParaEnviar, signal, setMensajeReintento);
+      setVersionResultado(v => v + 1);
+      setSecciones(resultado.secciones);
+      setAvisosExplicacion(resultado.avisos);
+      setRevisionDocumento(resultado.revision ?? []);
+            requestAnimationFrame(() => tituloResultado.current?.focus());
     });
-  }
-
-  function escuchar() {
-    if (audioUrl) {
-      void reproductor.current?.play().catch(() => {});
-    } else {
-      void ejecutar("audio", async ({ signal }) => setAudio(await api.generarAudio(traduccion, signal)));
-    }
   }
 
   return (
@@ -196,7 +175,15 @@ function App() {
           </div>
         </section>
 
-        <p className="sr-only" role="status">{etapa ? MENSAJES[etapa] : ""}</p>
+        <p className="progreso estado-etapa" role="status" aria-live="polite" aria-atomic="true">
+          {mensajeReintento || (etapa ? `${MENSAJES[etapa]}. Puede tardar un poco.` : "")}
+        </p>
+        {mensajeReintento && <button className="boton secundario" onClick={() => {
+          operacion.current?.abort();
+          setMensajeReintento(null);
+          setEtapa(null);
+          if (etapa) setError({ etapa, mensaje: "Se canceló la espera. Puedes reintentar cuando quieras.", codigo: "cancelado" });
+        }}>Cancelar espera</button>}
         <div className="flujo">
           <section className="panel" aria-labelledby="titulo-documento">
             <div className="panel-cabecera">
@@ -228,30 +215,41 @@ function App() {
                 <h3 ref={tituloRevision} tabIndex={-1}>Revisa el texto extraído</h3>
                 <p>Corrige errores y quita los datos personales antes de continuar.</p>
                 {avisos.map((aviso) => <p className="aviso" key={aviso}>{aviso}</p>)}
-                {bloques.map((bloque) => (
-                  <label className="bloque" key={bloque.id}>
-                    <span>{bloque.etiqueta}</span>
-                    <textarea
+                {bloques.map((bloque, indice) => (
+                  <div className={`bloque ${bloque.quitado ? "bloque-quitado" : ""}`} key={bloque.id}>
+                    <div className="bloque-cabecera">
+                      <span id={`etiqueta-${bloque.id}`}>{bloque.etiqueta}</span>
+                      <button type="button" className="boton secundario" disabled={ocupado}
+                        aria-label={`${bloque.quitado ? "Restaurar" : "Quitar bloque"} ${indice + 1}: ${bloque.etiqueta}`}
+                        onClick={() => cambiarBloque(bloque.id, { quitado: !bloque.quitado })}>
+                        {bloque.quitado ? "Restaurar" : "Quitar bloque"}
+                      </button>
+                    </div>
+                    {bloque.quitado ? (
+                      <p className="bloque-estado">Bloque quitado · No se enviará. Puedes restaurarlo.</p>
+                    ) : <textarea
+                      aria-labelledby={`etiqueta-${bloque.id}`}
                       rows={Math.min(9, Math.max(3, Math.ceil(bloque.texto.length / 100)))}
                       readOnly={ocupado}
                       value={bloque.texto}
-                      onChange={(evento) => {
-                        const texto = evento.target.value;
-                        setBloques((actuales) => actuales.map((actual) => actual.id === bloque.id ? { ...actual, texto } : actual));
-                        reiniciarResultado();
-                        setError(null);
-                      }}
-                    />
-                  </label>
+                      onChange={(evento) => cambiarBloque(bloque.id, { texto: evento.target.value })}
+                    />}
+                  </div>
                 ))}
                 <p className={`contador ${caracteres > LIMITE_TEXTO ? "exceso" : ""}`}>{new Intl.NumberFormat("es-PE").format(caracteres)} / 20 000 caracteres</p>
-                <label className="consentimiento">
-                  <input type="checkbox" checked={consentimiento} disabled={ocupado}
-                    onChange={(evento) => setConsentimiento(evento.target.checked)} />
-                  <span>Acepto enviar el texto revisado a {proveedor} para generar la explicación.</span>
-                </label>
+                <div className="revision-envio">
+                  <p className="envio-contador" role="status">Se enviarán {bloquesParaEnviar.length} de {bloques.length} bloques</p>
+                  <label className="consentimiento">
+                    <input type="checkbox" checked={consentimiento} disabled={ocupado}
+                      onChange={(evento) => setConsentimiento(evento.target.checked)} />
+                    <span>Acepto enviar el texto revisado a {proveedor} para generar la explicación.</span>
+                  </label>
+                </div>
+                {!bloquesParaEnviar.length && <p id="sin-bloques" className="aviso">No hay bloques con texto para enviar. Restaura un bloque o escribe texto en uno de los bloques disponibles.</p>}
                 {error?.etapa === "explicar" && <div className="error" role="alert"><CircleAlert size={18} /> <span>{error.mensaje}</span></div>}
-                <button className="boton principal" onClick={generar} disabled={ocupado || !consentimiento || !bloques.some(({ texto }) => texto.trim()) || caracteres > LIMITE_TEXTO}>
+                <button className="boton principal" onClick={generar}
+                  aria-describedby={!bloquesParaEnviar.length ? "sin-bloques" : undefined}
+                  disabled={ocupado || !consentimiento || !bloquesParaEnviar.length || caracteres > LIMITE_TEXTO}>
                   <Languages size={18} aria-hidden="true" /> {error?.etapa === "explicar" ? "Reintentar explicación" : "Generar explicación"}
                 </button>
               </div>
@@ -273,64 +271,22 @@ function App() {
                 <p>{etapa === "explicar" ? "Estamos revisando el texto que aprobaste." : "Después de revisar el texto, podrás leer y escuchar los puntos principales."}</p>
               </div>
             ) : (
-              <div className="explicacion">
-                {etapa === "traducir" && <p className="progreso"><LoaderCircle className="giro" size={19} /> {MENSAJES.traducir}</p>}
-                {error?.etapa === "traducir" && (
-                  <>
-                    <div className="error" role="alert"><CircleAlert size={18} /> <span>{error.mensaje}</span></div>
-                    <button className="boton secundario" disabled={ocupado} onClick={() => void ejecutar("traducir", ({ signal }) => traducirResultado(secciones, signal))}>
-                      <RotateCcw size={17} /> Reintentar traducción
-                    </button>
-                  </>
-                )}
-                <div className="lectura" lang={enQuechua ? "quy" : "es"}>
-                  {parrafos.map((parrafo, indice) => <p key={indice}>{parrafo}</p>)}
-                </div>
-                {enQuechua && (
-                  <div className="audio">
-                    {audioUrl && <audio ref={reproductor} src={audioUrl} controls aria-label="Explicación en quechua chanka" />}
-                    {error?.etapa === "audio" && <div className="error" role="alert"><CircleAlert size={18} /> <span>{error.mensaje}</span></div>}
-                    {!audioUrl && (
-                      <button className="boton principal" disabled={ocupado} onClick={escuchar}>
-                        {etapa === "audio" ? <LoaderCircle size={18} className="giro" /> : <Volume2 size={18} aria-hidden="true" />}
-                        {etapa === "audio" ? MENSAJES.audio : error?.etapa === "audio" ? "Reintentar audio" : "Escuchar en quechua"}
-                      </button>
-                    )}
-                    {audioUrl && <a className="boton secundario" download="simiaccess-quechua.wav" href={audioUrl}><Download size={18} /> Descargar WAV</a>}
-                  </div>
-                )}
-                <details className="fuentes">
-                  <summary>
-                    {enQuechua ? "Español y fuentes del documento" : "Fuentes del documento"}
-                    <ChevronDown size={15} aria-hidden="true" />
-                  </summary>
-                  <div className="referencias">
-                    {secciones.map(({ texto, fuente }, indice) => (
-                      <div key={indice}>
-                        {enQuechua && <p>{texto}</p>}
-                        <blockquote>
-                          {fuente.cita}
-                          <cite>{bloques.find(({ id }) => id === fuente.bloque_id)?.etiqueta ?? "Documento"}</cite>
-                        </blockquote>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-                <p className="nota">Explicación automática. Comprueba los datos importantes con el documento original.</p>
-              </div>
+              <ResultadoPorSecciones key={versionResultado} secciones={secciones} bloques={bloques}
+                avisos={avisosExplicacion} revision={revisionDocumento} onEtapa={setEtapa} />
             )}
           </section>
         </div>
-        <footer><span>SimiAccess · SlayHacks 2026</span><span>Quechua ayacuchano (chanka)</span></footer>
       </main>
+        <footer className="contenedor">
+          <p>SimiAccess · SlayHacks 2026 · Quechua ayacuchano (chanka)</p>
+          <p>SimiAccess es un prototipo: no sustituye a un traductor profesional ni a asesoría especializada.</p>
+          <p>El texto revisado se envía a un proveedor externo de IA solo con tu permiso.</p>
+          <p>Modelos de Meta: <a href="https://huggingface.co/facebook/nllb-200-distilled-600M">facebook/nllb-200-distilled-600M</a> (traducción)
+            {" y "}<a href="https://huggingface.co/facebook/mms-tts-quy/blob/main/README.md">facebook/mms-tts-quy</a> (voz).
+            {" Licencia "}<a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>.</p>
+        </footer>
     </>
   );
-}
-
-class ErrorEtapa extends Error {
-  constructor(public readonly etapa: Etapa, mensaje: string) {
-    super(mensaje);
-  }
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
