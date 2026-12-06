@@ -20,6 +20,11 @@ from backend.simiaccess.documentos import (
     UnsupportedDocumentError,
 )
 
+PARRAFOS_REVISION = (
+    "Requisitos\n\nPresenta una copia simple del documento de identidad en la oficina.",
+    "Plazo\n\nEl trámite termina el 18/12/2026 a las 5:30 p. m. y no habrá prórroga.",
+)
+
 
 def pdf_con_texto():
     pdf = PdfWriter()
@@ -103,10 +108,45 @@ class DocumentosTests(unittest.TestCase):
             [("pagina-1", "Primera pagina"), ("pagina-2", "Segunda pagina")],
         )
 
+    def test_pdf_separa_parrafos_dentro_de_una_pagina_y_mantiene_el_origen(self):
+        lector = Mock(is_encrypted=False)
+        lector.pages = [Mock(), Mock()]
+        lector.pages[0].extract_text.return_value = "Aviso de inscripción."
+        lector.pages[1].extract_text.return_value = "\n\n".join(PARRAFOS_REVISION)
+        with patch("backend.simiaccess.documentos.PdfReader", return_value=lector):
+            resultado = self.extractor.extraer(b"%PDF-ficticio", "application/pdf")
+        self.assertEqual(resultado["bloques"], [
+            {"id": "pagina-1", "etiqueta": "Página 1", "texto": "Aviso de inscripción."},
+            {"id": "pagina-2-1", "etiqueta": "Página 2 · Bloque 1", "texto": PARRAFOS_REVISION[0]},
+            {"id": "pagina-2-2", "etiqueta": "Página 2 · Bloque 2", "texto": PARRAFOS_REVISION[1]},
+        ])
+
+    def test_pdf_distribuye_el_limite_de_bloques_sin_mezclar_paginas(self):
+        lector = Mock(is_encrypted=False)
+        lector.pages = [Mock() for _ in range(3)]
+        textos = ["\n\n".join(
+            f"Página {pagina}, párrafo {i}. Presenta una copia simple en la oficina."
+            for i in range(6)
+        ) for pagina in range(1, 4)]
+        for pagina, texto in zip(lector.pages, textos):
+            pagina.extract_text.return_value = texto
+        with patch("backend.simiaccess.documentos.PdfReader", return_value=lector):
+            resultado = self.extractor.extraer(b"%PDF-ficticio", "application/pdf")
+        bloques = resultado["bloques"]
+        SolicitudExplicacion(consentimiento=True, bloques=[
+            {"id": b["id"], "texto": b["texto"]} for b in bloques
+        ])
+        self.assertEqual(len(bloques), 10)
+        self.assertEqual(resultado["avisos"], ["El documento se agrupó en 10 bloques para poder revisarlo."])
+        for pagina, texto in enumerate(textos, 1):
+            de_pagina = [b["texto"] for b in bloques if b["id"].startswith(f"pagina-{pagina}-")]
+            self.assertEqual("\n\n".join(de_pagina), texto)
+
     def test_pdf_escaneado_renderiza_antes_de_ocr(self):
-        with patch.object(self.extractor, "_ocr", return_value="Taller de huertos") as ocr:
+        with patch.object(self.extractor, "_ocr", return_value="\n\n".join(PARRAFOS_REVISION)) as ocr:
             resultado = self.extractor.extraer(imagen_con_texto("PDF"), "application/pdf")
-            self.assertEqual(resultado["bloques"][0]["texto"], "Taller de huertos")
+            self.assertEqual([bloque["texto"] for bloque in resultado["bloques"]], list(PARRAFOS_REVISION))
+            self.assertEqual(resultado["bloques"][1]["etiqueta"], "Página 1 · Bloque 2")
             self.assertGreater(ocr.call_args.args[0].width, 700)
 
     def test_pdf_con_pagina_vacia_informa_y_conserva_el_orden(self):
@@ -124,6 +164,27 @@ class DocumentosTests(unittest.TestCase):
         for formato, tipo in (("PNG", "image/png"), ("JPEG", "image/jpeg")):
             with self.subTest(formato=formato), patch.object(self.extractor, "_ocr", return_value="Texto"):
                 self.assertEqual(self.extractor.extraer(imagen_con_texto(formato), tipo)["bloques"][0]["id"], "imagen")
+
+    def test_imagen_separa_bloques_con_sus_titulos(self):
+        for formato, tipo in (("PNG", "image/png"), ("JPEG", "image/jpeg")):
+            with self.subTest(formato=formato), patch.object(self.extractor, "_ocr", return_value="\n\n".join(PARRAFOS_REVISION)):
+                resultado = self.extractor.extraer(imagen_con_texto(formato), tipo)
+                self.assertEqual(resultado["bloques"], [
+                    {"id": f"imagen-{i}", "etiqueta": f"Imagen · Bloque {i}", "texto": texto}
+                    for i, texto in enumerate(PARRAFOS_REVISION, 1)
+                ])
+
+    def test_ocr_sin_saltos_divide_un_texto_largo_en_finales_de_oracion(self):
+        oraciones = [
+            f"Para el paso {i}, presenta el formulario ante el Sr. Rojas antes del 18/12/2026 a las 17:30."
+            for i in range(1, 10)
+        ]
+        texto = " ".join(oraciones)
+        with patch.object(self.extractor, "_ocr", return_value=texto):
+            bloques = self.extractor.extraer(imagen_con_texto("PNG"), "image/png")["bloques"]
+        self.assertGreater(len(bloques), 1)
+        self.assertEqual(" ".join(b["texto"] for b in bloques), texto)
+        self.assertTrue(all(any(b["texto"].endswith(o) for o in oraciones) for b in bloques))
 
     def test_informa_cuando_falta_tesseract(self):
         with patch("backend.simiaccess.documentos.subprocess.run", side_effect=FileNotFoundError):

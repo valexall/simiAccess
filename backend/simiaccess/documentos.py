@@ -13,7 +13,10 @@ from docx.table import Table
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
 
-from .segmentacion import Fragmento, agrupar_fragmentos, contar_guiones_ocr, reflujo, segmentar_parrafos
+from .segmentacion import (
+    MAX_BLOQUES_REVISION, Fragmento, agrupar_fragmentos, contar_guiones_ocr,
+    reflujo, segmentar_parrafos, segmentar_texto_extraido,
+)
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_DOCUMENT_PAGES = 10
@@ -67,29 +70,29 @@ class ExtractorDocumentos:
         if tipo == "application/pdf":
             if not contenido.startswith(b"%PDF-"):
                 raise UnsupportedDocumentError("El archivo no es un PDF válido.")
-            bloques, avisos = self._extraer_pdf(contenido)
+            bloques, avisos, agrupados = self._extraer_pdf(contenido)
         elif tipo in ("image/jpeg", "image/png"):
             original = self._extraer_imagen(contenido, tipo)
             texto, _ = reflujo(original)
+            self._comprobar_longitud(len(texto.strip()))
             recompuestas = contar_guiones_ocr(original)
             self._avisar_guiones(avisos, recompuestas)
-            bloques = [self._bloque("imagen", "Imagen", texto)]
+            bloques, agrupados = agrupar_fragmentos(
+                segmentar_texto_extraido(texto), prefijo="imagen", etiqueta_origen="Imagen",
+            )
         elif tipo == DOCX:
             bloques, agrupados = agrupar_fragmentos(self._extraer_docx(contenido, avisos))
-            if agrupados:
-                avisos.append(f"El documento se agrupó en {len(bloques)} bloques para poder revisarlo.")
         elif tipo == "text/plain":
             original = self._extraer_txt(contenido)
             texto, _ = reflujo(original)
             recompuestas = contar_guiones_ocr(original)
             self._avisar_guiones(avisos, recompuestas)
             bloques, agrupados = agrupar_fragmentos(segmentar_parrafos(texto))
-            if agrupados:
-                avisos.append(f"El documento se agrupó en {len(bloques)} bloques para poder revisarlo.")
         else:
             raise UnsupportedDocumentError("Usa PDF, JPG, PNG, DOCX o TXT.")
 
-        bloques = [bloque for bloque in bloques if bloque["texto"]]
+        if agrupados:
+            avisos.append(f"El documento se agrupó en {len(bloques)} bloques para poder revisarlo.")
         if not bloques:
             raise DocumentError("No se encontró texto legible. Prueba con una imagen más nítida.")
         self._comprobar_longitud(sum(len(bloque["texto"]) for bloque in bloques))
@@ -99,10 +102,6 @@ class ExtractorDocumentos:
     def _avisar_guiones(avisos, cantidad):
         if cantidad:
             avisos.append(f"Se unieron {cantidad} palabras cortadas por saltos de línea.")
-
-    @staticmethod
-    def _bloque(id_bloque, etiqueta, texto):
-        return {"id": id_bloque, "etiqueta": etiqueta, "texto": texto.strip()}
 
     @staticmethod
     def _comprobar_longitud(longitud):
@@ -117,7 +116,7 @@ class ExtractorDocumentos:
                 raise DocumentError("El PDF está protegido. Sube una copia sin contraseña.")
             if len(lector.pages) > MAX_DOCUMENT_PAGES:
                 raise DocumentTooLargeError("El PDF supera el límite de 10 páginas.")
-            bloques, avisos = [], []
+            paginas, avisos = [], []
             caracteres = 0
             recompuestas = 0
             fin_ocr = monotonic() + 55
@@ -132,13 +131,15 @@ class ExtractorDocumentos:
                         texto = self._ocr(imagen, fin_ocr).strip()
                 if not texto:
                     avisos.append(f"No se reconoció texto en la página {indice + 1}.")
+                    continue
                 recompuestas += contar_guiones_ocr(texto)
                 texto, _ = reflujo(texto)
                 caracteres += len(texto)
                 self._comprobar_longitud(caracteres)
-                bloques.append(self._bloque(f"pagina-{indice + 1}", f"Página {indice + 1}", texto))
+                paginas.append((indice + 1, texto))
             self._avisar_guiones(avisos, recompuestas)
-            return bloques, avisos
+            bloques, agrupados = self._bloques_por_pagina(paginas)
+            return bloques, avisos, agrupados
         except (DocumentError, OCRNoDisponible):
             raise
         except Exception as error:
@@ -146,6 +147,29 @@ class ExtractorDocumentos:
         finally:
             if render is not None:
                 render.close()
+
+    @staticmethod
+    def _bloques_por_pagina(paginas):
+        fragmentos = [segmentar_texto_extraido(texto) for _, texto in paginas]
+        cupos = [1] * len(paginas)
+        # Cada página legible conserva un bloque. Los cupos restantes van a
+        # las páginas con más texto por bloque que aún se puedan subdividir.
+        for _ in range(MAX_BLOQUES_REVISION - len(paginas)):
+            candidatos = (i for i, partes in enumerate(fragmentos) if len(partes) > cupos[i])
+            indice = max(candidatos, key=lambda i: len(paginas[i][1]) / cupos[i], default=None)
+            if indice is None:
+                break
+            cupos[indice] += 1
+
+        bloques = []
+        agrupados = False
+        for (numero, _), partes, cupo in zip(paginas, fragmentos, cupos):
+            bloques_pagina, agrupada = agrupar_fragmentos(
+                partes, prefijo=f"pagina-{numero}", max_bloques=cupo, etiqueta_origen=f"Página {numero}",
+            )
+            bloques.extend(bloques_pagina)
+            agrupados = agrupados or agrupada
+        return bloques, agrupados
 
     @staticmethod
     def _renderizar_pagina(documento, indice):

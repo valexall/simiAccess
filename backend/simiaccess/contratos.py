@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .documentos import MAX_EXTRACTED_CHARACTERS
+from .segmentacion import MAX_BLOQUES_REVISION
 
 TextoSeccion = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)]
 TextoQuechua = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=640)]
@@ -26,7 +27,7 @@ class BloqueRevisado(Solicitud):
 
 class SolicitudExplicacion(Solicitud):
     consentimiento: bool
-    bloques: list[BloqueRevisado] = Field(min_length=1, max_length=10)
+    bloques: list[BloqueRevisado] = Field(min_length=1, max_length=MAX_BLOQUES_REVISION)
 
     @model_validator(mode="after")
     def validar_bloques(self):

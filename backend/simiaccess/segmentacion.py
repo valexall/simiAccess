@@ -15,6 +15,8 @@ from .normalizador import PATRON_VOZ
 MAX_TITULO = 80
 MAX_ETIQUETA = 60
 MIN_PARRAFO = 40
+MAX_BLOQUES_REVISION = 10
+LONGITUD_ORIENTATIVA_BLOQUE = 480
 SEPARADOR = re.compile(r"\n[ \t]*\n(?:[ \t]*\n)*")
 LINEA_EN_BLANCO = re.compile(r"(?:\r?\n|\r(?!\n))[ \t]*(?:\r?\n|\r(?!\n))")
 
@@ -356,8 +358,32 @@ def _unir(primero: Fragmento, segundo: Fragmento) -> Fragmento:
     return Fragmento(primero.texto + "\n\n" + segundo.texto, primero.etiqueta)
 
 
+def segmentar_texto_extraido(texto: str) -> list[Fragmento]:
+    """Aprovecha los párrafos de PDF y OCR, con cortes naturales si faltan saltos."""
+    fragmentos = []
+    for fragmento in segmentar_parrafos(texto):
+        contenido = fragmento.texto
+        if len(contenido) <= LONGITUD_ORIENTATIVA_BLOQUE:
+            fragmentos.append(fragmento)
+            continue
+
+        unidades = separar_oraciones(contenido)
+        inicio = 0
+        for actual, siguiente in zip(unidades, unidades[1:]):
+            if actual.tipo in {"titulo", "encabezado"}:
+                continue
+            if (siguiente.fin - inicio > LONGITUD_ORIENTATIVA_BLOQUE
+                    and actual.fin - inicio >= MIN_PARRAFO
+                    and len(contenido) - siguiente.inicio >= MIN_PARRAFO):
+                fragmentos.append(Fragmento(contenido[inicio:actual.fin], fragmento.etiqueta if inicio == 0 else None))
+                inicio = siguiente.inicio
+        fragmentos.append(Fragmento(contenido[inicio:], fragmento.etiqueta if inicio == 0 else None))
+    return fragmentos
+
+
 def agrupar_fragmentos(
-    fragmentos: list[Fragmento], prefijo: str = "documento", max_bloques: int = 10,
+    fragmentos: list[Fragmento], prefijo: str = "documento", max_bloques: int = MAX_BLOQUES_REVISION,
+    *, etiqueta_origen: str | None = None,
 ) -> tuple[list[Bloque], bool]:
     """Agrupa vecinos sin reordenar; indica si fue necesario aplicar el máximo.
 
@@ -376,6 +402,8 @@ def agrupar_fragmentos(
         fin = (indice + 1) * len(pendientes) // cantidad
         grupo = pendientes[inicio:fin]
         etiqueta = grupo[0].etiqueta or f"Párrafo {indice + 1}"
+        if etiqueta_origen:
+            etiqueta = etiqueta_origen if cantidad == 1 else f"{etiqueta_origen} · Bloque {indice + 1}"
         if len(etiqueta) > MAX_ETIQUETA:
             etiqueta = etiqueta[:MAX_ETIQUETA - 1].rstrip() + "…"
         bloques.append({
@@ -386,6 +414,6 @@ def agrupar_fragmentos(
     return bloques, agrupados
 
 
-def construir_bloques(texto: str, prefijo: str = "documento", max_bloques: int = 10) -> list[Bloque]:
+def construir_bloques(texto: str, prefijo: str = "documento", max_bloques: int = MAX_BLOQUES_REVISION) -> list[Bloque]:
     """Devuelve bloques ordenados con ids únicos; un solo bloque conserva el id."""
     return agrupar_fragmentos(segmentar_parrafos(texto), prefijo, max_bloques)[0]
